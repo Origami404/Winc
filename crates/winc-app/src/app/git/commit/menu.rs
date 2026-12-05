@@ -160,6 +160,7 @@ impl App {
             MenuEntry::Separator,
             MenuEntry::Submenu(t!("menu-commit-view").to_owned(), view),
             MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::CommitDiffBase, self.git.root.is_some()),
             item(Action::GitShowLog),
             MenuEntry::Item(MenuCommand::GitShowOutput, true),
         ]);
@@ -322,6 +323,7 @@ impl App {
                 self.update_state(move |state| state.commit_sort = sort.key().to_owned());
                 self.reveal_commit_selection();
             }
+            MenuCommand::CommitDiffBase => self.open_pin_dialog(),
             MenuCommand::GitShowOutput => self.show_git_output(),
             MenuCommand::GitAction(action) => {
                 self.run_action(action);

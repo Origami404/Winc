@@ -858,6 +858,10 @@ git-change-popup-modified = { $count ->
     [one] Modified { $count } line
    *[other] Modified { $count } lines
 }
+git-pin-title = Diff Base…
+git-pin-hint = Leave blank to return to HEAD.
+git-pin-base = Pinned · { $commit }
+git-pin-files = Changes since { $revision } ({ $count })
 git-change-popup-not-in-head = New file, not in the last commit
 git-change-popup-saved = Saved version
 git-change-popup-not-saved = Not in the saved version

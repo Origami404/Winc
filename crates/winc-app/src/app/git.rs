@@ -19,6 +19,7 @@ pub(crate) mod location_picker;
 pub(crate) mod log;
 pub(crate) mod merge;
 pub(crate) mod panel;
+pub(super) mod pinned;
 pub(crate) mod question;
 pub(crate) mod rebase;
 mod refresh;
@@ -115,6 +116,7 @@ struct Outcome {
     ///
     /// 状态读取失败，或本次只刷新状态（[`App::git_refresh_status`]）时不读取。
     refs: Option<Refs>,
+    pin: Option<pinned::Loaded>,
 }
 
 /// 与状态一起刷新的列表；这些列表只随 `.git` 中的内容变化。
@@ -315,6 +317,8 @@ pub(crate) struct GitState {
     pub commit: commit::CommitState,
     /// 行号栏的改动标记和已展开的改动卡片。
     pub changes: changes::LineChanges,
+    pins: HashMap<PathBuf, pinned::Selection>,
+    pin_request: u64,
     /// 提交视图上下文一行中各控件宽度的过渡。
     pub context_row: commit::ContextRow,
     /// 日志标签的后台通道和点击区域。
@@ -420,6 +424,8 @@ impl Default for GitState {
             receiver,
             commit: Default::default(),
             changes: Default::default(),
+            pins: HashMap::new(),
+            pin_request: 0,
             context_row: Default::default(),
             log: Default::default(),
             panel: Default::default(),
@@ -862,6 +868,7 @@ impl App {
             self.git.tool.keep(tool);
         }
         self.git.changes.forget();
+        self.git.pin_request += 1;
         self.git.blame.clear();
         // 旧仓库中进行的分支操作与提交属于旧仓库：此处不再显示「正在拉取…」，不阻止新仓库的操作，
         // 也不沿用「修改上一次提交」。操作完成时只显示提示（见 `poll_branch_ops`、`poll_commit`）。
@@ -994,6 +1001,7 @@ impl App {
         if read_authors {
             self.git.authors_for = Some(authors_key);
         }
+        let pin = self.git.pins.get(&root).map(pinned::Selection::query);
         // 上次未找到 `git` 时本次在后台重新查找（用户可能刚安装）。
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let usable = |git: Git| git.reaches(&root).then_some(git);
@@ -1056,7 +1064,13 @@ impl App {
                     (status, Some(refs))
                 }),
             };
+            let pin = pin.and_then(|query| {
+                let git = tool.as_ref().ok()?;
+                status.as_ref().ok()?;
+                Some(query.read(git, &root, &cancel))
+            });
             let _ = sender.send(Outcome {
+                pin,
                 root,
                 status,
                 missing,
@@ -1143,6 +1157,9 @@ impl App {
             let had_refs = outcome.refs.is_some();
             match outcome.status {
                 Ok(mut status) => {
+                    if let Some(pin) = outcome.pin {
+                        self.accept_pin(&outcome.root, pin);
+                    }
                     // 新的行数统计完成之前沿用上一次的结果，数字不会先消失再出现。
                     if let Some(old) = &self.git.status {
                         status.line_counts = old.line_counts.clone();

@@ -240,3 +240,129 @@ fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
     assert!(app.git.changes.against_saved(id));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 通过提交侧栏里同一个入口设置和清除基准。
+fn set_diff_base(app: &mut App, reference: &str) {
+    use crate::app::MenuCommand;
+    app.show_commit();
+    app.open_context_menu(MenuTarget::CommitMore, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::CommitDiffBase);
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text(reference);
+    app.submit_form_dialog();
+}
+
+/// 固定旧提交后，已经提交的新增文件同时出现在基准列表和行号栏。点击列表或色条
+/// 都以同一份原文和未保存的缓冲区比较；暂存列表仍只包含当前的待提交改动。
+#[test]
+fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
+    let Some((mut app, root)) = git_app("pinned-diff", false) else {
+        return;
+    };
+    git_in(&root, &["tag", "baseline"]);
+    let path = root.join("src/new.rs");
+    std::fs::write(&path, "committed\n").unwrap();
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-qm", "second"]);
+    std::fs::write(root.join("untracked.txt"), "left alone").unwrap();
+
+    set_diff_base(&mut app, "baseline");
+    let pin = app.pinned_diff().unwrap();
+    let file = pin
+        .files
+        .iter()
+        .position(|f| f.path == path && f.change == Change::Added)
+        .unwrap();
+    assert!(!pin.files.iter().any(|f| f.path.ends_with("untracked.txt")));
+    assert!(
+        !app.git
+            .status
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|f| f.path == path)
+    );
+
+    app.open_path(&path);
+    let id = app.editor.active().unwrap().id;
+    app.select(0, 0);
+    app.run(winc_editor::Command::Insert("unsaved\n".into()));
+    paint(&mut app);
+    assert_eq!(app.git.changes.base(&path), Some(""));
+    assert!(!app.git.changes.hunks(id).is_empty());
+    app.show_commit();
+    app.open_change_popup(0);
+    app.press_change(ChangeTarget::ShowDiff);
+    let check = |app: &App| {
+        let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+        assert!(view.old.missing && view.old.text.len_chars() == 0);
+        assert_eq!(view.new.text.to_string(), "unsaved\ncommitted\n");
+        assert!(view.repo_path.is_none());
+    };
+    check(&app);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::PinnedFile(file))
+    );
+    app.press_commit(CommitTarget::PinnedFile(file));
+    check(&app);
+
+    set_diff_base(&mut app, "missing-test-ref");
+    assert_eq!(app.pinned_diff().unwrap().reference, "baseline");
+    git_in(&root, &["tag", "-f", "baseline", "HEAD"]);
+    app.git_refresh();
+    assert!(app.pinned_diff().unwrap().files.is_empty());
+    set_diff_base(&mut app, "");
+    app.open_path(&path);
+    paint(&mut app);
+    assert!(app.pinned_diff().is_none());
+    assert_eq!(app.git.changes.base(&path), Some("committed\n"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// 纯改名的两侧文字相同，列表仍可打开；删除的文件保留其旧内容，右侧标明不存在。
+#[test]
+fn pinned_diff_opens_renamed_and_deleted_files_in_a_clean_worktree() {
+    let Some((mut app, root)) = git_app("pinned-diff-paths", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-qm", "before rename"]);
+    git_in(&root, &["mv", "src/main.rs", "src/renamed.rs"]);
+    git_in(&root, &["rm", "-q", "src/new.rs"]);
+    git_in(&root, &["commit", "-qm", "rename and delete"]);
+    app.git_refresh();
+    set_diff_base(&mut app, "HEAD~1");
+    let pin = app.pinned_diff().unwrap();
+    assert_eq!(pin.files.len(), 2);
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    let renamed = root.join("src/renamed.rs");
+    let old = root.join("src/main.rs");
+    let deleted = root.join("src/new.rs");
+    app.open_path(&renamed);
+    paint(&mut app);
+    assert_eq!(app.git.changes.base(&renamed), Some("fn main() {}\n"));
+    assert!(
+        app.git
+            .changes
+            .hunks(app.editor.active().unwrap().id)
+            .is_empty()
+    );
+    app.open_pinned_file(&renamed);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert!(view.is_identical());
+    assert_eq!(view.old.blame.as_ref().unwrap().path, old);
+    app.open_pinned_file(&deleted);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text.to_string(), "\n");
+    assert!(view.new.missing);
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -592,6 +592,8 @@ pub enum MenuCommand {
     CommitExpandAll,
     /// 提交视图的「⋯」：收起所有组。
     CommitCollapseAll,
+    /// 设置当前仓库的差异基准。
+    CommitDiffBase,
     /// 提交视图的「⋯」：在只读标签中打开 Git 操作的输出。
     GitShowOutput,
     /// 撤销上一次提交（先确认）。
@@ -896,6 +898,7 @@ impl MenuCommand {
             MenuCommand::CommitStagingArea => t!("menu-commit-staging-area"),
             MenuCommand::CommitExpandAll => t!("menu-commit-expand-all"),
             MenuCommand::CommitCollapseAll => t!("menu-commit-collapse-all"),
+            MenuCommand::CommitDiffBase => t!("git-pin-title"),
             MenuCommand::GitShowOutput => t!("menu-git-show-output"),
             MenuCommand::CommitUndo => t!("menu-commit-undo"),
             MenuCommand::CommitCopyOid => t!("menu-log-copy-oid"),

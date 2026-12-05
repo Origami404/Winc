@@ -27,6 +27,8 @@ pub(in crate::app) enum Target {
     Preview(u64),
     /// 原地更新已打开的差异标签，不切换标签，不改变滚动位置。
     Refresh(DocumentId),
+    /// 独立的基准比较，不加入提交面板的差异标签。
+    Pinned(u64),
 }
 
 /// 后台准备好的差异。
@@ -75,6 +77,12 @@ impl DiffTab {
     }
 }
 
+/// 左侧内容的来源。固定基准记录改名前的路径，右侧始终使用工作树路径。
+enum Comparison<'a> {
+    Changes(DiffKind, Option<&'a str>),
+    Pinned { oid: &'a str, from: &'a Path },
+}
+
 /// 在后台准备一个文件的差异 `kind`：左侧是 `HEAD`（「更改」时是暂存区）中的版本，右侧是编辑器
 /// 中的快照，未打开时读取磁盘（「暂存的更改」时是暂存区中的版本，只读）。
 ///
@@ -88,10 +96,33 @@ pub(super) fn prepare(
     kind: DiffKind,
     links: &FolderLinks,
 ) -> Result<DiffView, String> {
+    prepare_comparison(
+        git,
+        root,
+        path,
+        snapshot,
+        Comparison::Changes(kind, oid),
+        links,
+    )
+}
+
+fn prepare_comparison(
+    git: &Git,
+    root: &Path,
+    path: &Path,
+    snapshot: Option<Snapshot>,
+    comparison: Comparison<'_>,
+    links: &FolderLinks,
+) -> Result<DiffView, String> {
     let name = winc_editor::display_name(path).into_owned();
     if winc_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
+    let (kind, oid, rev, old_path) = match comparison {
+        Comparison::Changes(kind, oid) => (kind, oid, "HEAD", path),
+        Comparison::Pinned { oid, from } => (DiffKind::Whole, Some(oid), oid, from),
+    };
+    let pinned = matches!(comparison, Comparison::Pinned { .. });
     let too_large = |len: usize| len as u64 > LARGE_FILE;
     let usable = |bytes: &Option<Vec<u8>>| match bytes {
         Some(b) if too_large(b.len()) => Err(t!("git-diff-too-large", name = name.as_str())),
@@ -108,8 +139,14 @@ pub(super) fn prepare(
         DiffKind::Unstaged => staged()?,
         DiffKind::Whole | DiffKind::Staged => {
             let head = git
-                .head_content(root, path, &Cancel::default())
-                .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?;
+                .content_at(root, rev, old_path, &Cancel::default())
+                .map_err(|e| {
+                    if pinned {
+                        t!("git-read-file-failed", name = name.as_str(), error = e)
+                    } else {
+                        t!("git-diff-head-unreadable", name = name.as_str(), error = e)
+                    }
+                })?;
             usable(&head)?;
             head
         }
@@ -172,6 +209,10 @@ pub(super) fn prepare(
     let old_title = match (kind, &old, oid) {
         (DiffKind::Unstaged, None, _) => t!("git-diff-side-index-missing").to_owned(),
         (DiffKind::Unstaged, Some(_), _) => t!("git-diff-side-index").to_owned(),
+        (_, None, Some(oid)) if pinned => {
+            t!("git-diff-side-commit-missing", commit = log::short(oid))
+        }
+        (_, Some(_), Some(oid)) if pinned => log::short(oid).to_owned(),
         (_, None, _) => t!("git-diff-side-head-missing").to_owned(),
         (_, Some(_), Some(oid)) => format!("HEAD · {}", &oid[..oid.len().min(7)]),
         (_, Some(_), None) => "HEAD".to_owned(),
@@ -179,7 +220,7 @@ pub(super) fn prepare(
     // 右侧是工作区且文件存在时才可编辑。路径换成文档路径的写法，以便与已打开的标签匹配。
     let worktree = kind != DiffKind::Staged;
     let editable = (worktree && new.is_some()).then(|| links.document_path(path));
-    let blame = |rev: Option<&str>| BlameSource {
+    let blame = |path: &Path, rev: Option<&str>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
@@ -188,16 +229,16 @@ pub(super) fn prepare(
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     if kind != DiffKind::Unstaged {
-        left = left.with_blame(blame(Some(oid.unwrap_or("HEAD"))));
+        left = left.with_blame(blame(old_path, Some(oid.unwrap_or("HEAD"))));
     }
     let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
     if worktree {
-        right = right.with_blame(blame(None));
+        right = right.with_blame(blame(path, None));
     }
     let mut view = DiffView::new(left, right);
     view.source = revision.filter(|_| worktree);
-    view.repo_path = Some(path.to_path_buf());
+    view.repo_path = (!pinned).then(|| path.to_path_buf());
     Ok(view)
 }
 
@@ -219,6 +260,12 @@ pub(super) struct ConflictPreview {
 }
 
 impl App {
+    /// 文件列表和行号栏弹窗共用：读同一个基准，右侧优先使用打开文档的快照。
+    pub(in crate::app) fn open_pinned_file(&mut self, path: &Path) {
+        self.git.pin_request += 1;
+        self.fetch_changes(path, Target::Pinned(self.git.pin_request));
+    }
+
     /// 记录冲突文件单击发起的比较，双击时可以撤销这一次预览。
     pub(super) fn remember_conflict_preview(&mut self, path: PathBuf) {
         self.git.conflict_preview = Some(ConflictPreview {
@@ -288,7 +335,18 @@ impl App {
             self.flash(t!("git-no-file-in-tab"));
             return;
         };
-        self.fetch_changes(&path, Target::Open);
+        // 卡片上的「显示差异」及其快捷键应打开卡片对应的比较。
+        if self
+            .git
+            .changes
+            .popup
+            .is_some_and(|popup| !self.git.changes.against_saved(popup.doc))
+            && self.pinned_diff().is_some()
+        {
+            self.open_pinned_file(&path);
+        } else {
+            self.fetch_changes(&path, Target::Open);
+        }
     }
 
     /// 在提交视图的预览标签中打开 `path` 的改动；依次查看多个文件时只占用一个标签。开着「合并
@@ -403,12 +461,30 @@ impl App {
             return;
         };
 
-        let oid = self.status_in(&root, |s| s.oid.clone()).flatten();
+        let (oid, original_path) = if matches!(target, Target::Pinned(_)) {
+            let Some(pin) = self
+                .pinned_diff()
+                .filter(|_| Some(&root) == self.git.root.as_ref())
+            else {
+                return;
+            };
+            let from = pin
+                .file(&path)
+                .and_then(|f| f.from.as_ref())
+                .unwrap_or(&path);
+            (Some(pin.oid.clone()), Some(from.clone()))
+        } else {
+            (self.status_in(&root, |s| s.oid.clone()).flatten(), None)
+        };
         let sender = self.git.prepared.0.clone();
         let links = self.editor.folder_links();
         self.spawn_git(UserEvent::GitContent, move |tool| {
+            let comparison = match (oid.as_deref(), original_path.as_deref()) {
+                (Some(oid), Some(from)) => Comparison::Pinned { oid, from },
+                (oid, _) => Comparison::Changes(kind, oid),
+            };
             let view = match &tool {
-                Ok(git) => prepare(git, &root, &path, snapshot, oid.as_deref(), kind, &links),
+                Ok(git) => prepare_comparison(git, &root, &path, snapshot, comparison, &links),
                 Err(e) => Err(unusable(e)),
             };
             let _ = sender.send(Prepared {
@@ -436,6 +512,12 @@ impl App {
             // 预览只采用最新的一次请求。
             if let Target::Preview(seq) = prepared.target
                 && seq != self.git.preview_seq
+            {
+                continue;
+            }
+            if let Target::Pinned(request) = prepared.target
+                && (request != self.git.pin_request
+                    || self.git.root.as_ref() != Some(&prepared.root))
             {
                 continue;
             }
@@ -468,6 +550,21 @@ impl App {
                         }
                     }
                     self.request_redraw();
+                    continue;
+                }
+                Target::Pinned(_) => {
+                    let path = tab
+                        .path
+                        .strip_prefix(&prepared.root)
+                        .unwrap_or(&tab.path)
+                        .to_string_lossy();
+                    let title = t!(
+                        "git-compare-branch-title",
+                        name = path.as_ref(),
+                        branch = log::short(tab.oid.as_deref().unwrap_or_default())
+                    );
+                    let index = self.show_compare(&title, view);
+                    self.sync_diff_source(index);
                     continue;
                 }
                 _ if view.is_identical() => {
