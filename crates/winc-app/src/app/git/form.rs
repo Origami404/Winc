@@ -113,8 +113,10 @@ impl FormKind {
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Connect => Some(QuestionView::connect()),
             FormKind::PinRevision(_) => Some(QuestionView {
-                title: t!("cmd-git-pin-revision").to_owned(),
-                confirm: t!("git-pin-button"),
+                title: t!("git-pin-title").to_owned(),
+                message: Some(t!("git-pin-hint").to_owned()),
+                message_lines: 1,
+                confirm: t!("git-question-ok-button"),
                 ..QuestionView::go_to_revision()
             }),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
@@ -490,10 +492,12 @@ impl App {
                     problem_in: None,
                     confirm: match dialog.kind {
                         FormKind::GoToRevision => t!("git-go-to-button"),
-                        FormKind::PinRevision(_) => t!("git-pin-button"),
+                        FormKind::PinRevision(_) => t!("git-question-ok-button"),
                         _ => t!("git-compare-button"),
                     },
-                    enabled: !revision.is_empty() && !problem,
+                    enabled: !problem
+                        && (!revision.is_empty()
+                            || matches!(dialog.kind, FormKind::PinRevision(_))),
                     base: String::new(),
                     base_enabled: false,
                     dir: None,

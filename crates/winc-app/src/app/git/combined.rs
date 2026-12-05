@@ -805,14 +805,7 @@ impl App {
                 .then(|| file_stamp(&path))
                 .flatten();
             let view = match &tool {
-                Ok(git) => prepare(
-                    git,
-                    &root,
-                    &path,
-                    snapshot,
-                    super::diffs::Comparison::Changes(kind, oid.as_deref()),
-                    &links,
-                ),
+                Ok(git) => prepare(git, &root, &path, snapshot, oid.as_deref(), kind, &links),
                 Err(e) => Err(unusable(e)),
             };
             let _ = sender.send(Arrival::Compared(Compared {

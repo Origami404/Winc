@@ -10,7 +10,6 @@ pub(super) fn draw(
     let (Some(pin), Some(root)) = (app.pinned_diff(), app.git.root.as_deref()) else {
         return;
     };
-    let folded = app.pinned_folded();
     let rows = app.commit_block_len() + app.commit_other_rows().len();
     let y = list.y + rows as f32 * COMMIT_ROW - drawn_scroll(app.git.commit.scroll);
     let band = |n: usize| {
@@ -23,18 +22,6 @@ pub(super) fn draw(
     };
     let head = band(0);
     if head.bottom() > list.y && head.y < list.bottom() {
-        if app.pointer.hover == Hover::Commit(CommitTarget::PinnedGroup) {
-            frame.rect_clipped(head, RADIUS_ROW, app.palette.hover, list);
-        }
-        hits.push((head.intersect(list), CommitTarget::PinnedGroup));
-        icons::chevron_turned(
-            frame,
-            (head.x + ARROW, head.y + head.h / 2.0),
-            6.0,
-            if folded { 0.0 } else { FRAC_PI_2 },
-            app.palette.text_dim,
-            list,
-        );
         let title = t!(
             "git-pin-files",
             revision = pin.label(),
@@ -43,15 +30,12 @@ pub(super) fn draw(
         ui_text_small(
             frame,
             app,
-            head.x + STASH_TITLE,
+            head.x + ARROW,
             head,
             &title,
             app.palette.text,
             list,
         );
-    }
-    if folded {
-        return;
     }
     // 只绘制视口中的文件；比较跨越许多提交时列表可能很长。
     let first = ((list.y - y) / COMMIT_ROW).floor().max(0.0) as usize;

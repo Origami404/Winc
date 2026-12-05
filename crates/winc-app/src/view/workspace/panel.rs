@@ -1295,11 +1295,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     Some(Action::GitRevertChange),
                 ),
                 ChangeTarget::ShowDiff => {
-                    let pinned = app.pinned_diff().is_some();
-                    with_key(
-                        t!("workspace-tip-open-diff"),
-                        (!pinned).then_some(Action::GitShowChanges),
-                    )
+                    with_key(t!("workspace-tip-open-diff"), Some(Action::GitShowChanges))
                 }
                 ChangeTarget::Close => t!("workspace-tip-close-esc").to_owned(),
             };

@@ -474,8 +474,6 @@ impl FoldMotion {
 /// 提交视图里可以点的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitTarget {
-    /// 展开或收起当前仓库的基准改动列表。
-    PinnedGroup,
     /// 打开基准列表中的第几个文件。
     PinnedFile(usize),
     /// 标题行的「Git 日志」：打开日志标签。
@@ -1419,13 +1417,7 @@ impl App {
 
     /// 返回提交列表的最大滚动距离；内容超出视口时末尾留出一行空白，表示已到列表末尾。
     pub(crate) fn commit_max_scroll(&self) -> f32 {
-        let pinned = self.pinned_diff().map_or(0, |pin| {
-            1 + if self.pinned_folded() {
-                0
-            } else {
-                pin.files.len()
-            }
-        });
+        let pinned = self.pinned_diff().map_or(0, |pin| 1 + pin.files.len());
         let rows = (self.commit_block_len() + self.commit_other_rows().len() + pinned) as f32;
         let list = self.commit_parts().list.h;
         if rows * COMMIT_ROW <= list {

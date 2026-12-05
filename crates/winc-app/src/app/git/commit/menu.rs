@@ -30,14 +30,12 @@ impl App {
                 .repositories
                 .iter()
                 .all(|repo| self.git.commit.other_folds.contains(&(repo.clone(), None)));
-        let all_collapsed = shown().all(|group| self.git.commit.group_collapsed(group))
-            && others_collapsed
-            && (self.pinned_diff().is_none() || self.pinned_folded());
+        let all_collapsed =
+            shown().all(|group| self.git.commit.group_collapsed(group)) && others_collapsed;
         let all_expanded = shown().all(|group| !self.git.commit.group_collapsed(group))
             && self.git.commit.collapsed_dirs.iter().all(HashSet::is_empty)
             && self.git.commit.other_folds.is_empty()
-            && self.git.commit.other_collapsed_dirs.is_empty()
-            && !self.pinned_folded();
+            && self.git.commit.other_collapsed_dirs.is_empty();
         let busy = self.git.branch.running.is_some();
         // 拉取自…、推送到…在远程仓库子菜单里，在分支上、有远程时可用。
         let transfer = self.picker_action_enabled(PickerPart::Push);
@@ -162,11 +160,7 @@ impl App {
             MenuEntry::Separator,
             MenuEntry::Submenu(t!("menu-commit-view").to_owned(), view),
             MenuEntry::Separator,
-            item(Action::GitPinRevision),
-            MenuEntry::Item(
-                MenuCommand::GitAction(Action::GitClearPin),
-                self.pinned_diff().is_some(),
-            ),
+            MenuEntry::Item(MenuCommand::CommitDiffBase, self.git.root.is_some()),
             item(Action::GitShowLog),
             MenuEntry::Item(MenuCommand::GitShowOutput, true),
         ]);
@@ -329,6 +323,7 @@ impl App {
                 self.update_state(move |state| state.commit_sort = sort.key().to_owned());
                 self.reveal_commit_selection();
             }
+            MenuCommand::CommitDiffBase => self.open_pin_dialog(),
             MenuCommand::GitShowOutput => self.show_git_output(),
             MenuCommand::GitAction(action) => {
                 self.run_action(action);
@@ -345,9 +340,6 @@ impl App {
 
     /// 全部折叠或全部展开提交视图中的仓库、分组与目录。
     pub(super) fn set_all_commit_collapsed(&mut self, collapse: bool) {
-        if self.pinned_diff().is_some() && self.pinned_folded() != collapse {
-            self.toggle_pinned_files();
-        }
         if !collapse {
             self.git.commit.collapse_all(false);
             self.git.commit.other_folds.clear();

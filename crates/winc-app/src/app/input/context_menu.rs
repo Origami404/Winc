@@ -554,8 +554,6 @@ pub enum MenuCommand {
     LogGoTo,
     /// 日志里的提交：与输入的提交号、分支或标签比较。
     LogCompareRevision,
-    /// 将选中提交设为当前仓库的比较基准。
-    LogPinRevision,
     /// 提交历史里的提交：在日志中选中它。
     LogShowInLog,
     /// 编辑区：开关逐行追溯（开着时打勾）。
@@ -594,6 +592,8 @@ pub enum MenuCommand {
     CommitExpandAll,
     /// 提交视图的「⋯」：收起所有组。
     CommitCollapseAll,
+    /// 设置当前仓库的差异基准。
+    CommitDiffBase,
     /// 提交视图的「⋯」：在只读标签中打开 Git 操作的输出。
     GitShowOutput,
     /// 撤销上一次提交（先确认）。
@@ -873,7 +873,6 @@ impl MenuCommand {
             MenuCommand::LogCopyOid => t!("menu-log-copy-oid"),
             MenuCommand::LogCopyShortOid => t!("menu-log-copy-short-oid"),
             MenuCommand::LogGoTo => t!("menu-log-go-to"),
-            MenuCommand::LogPinRevision => t!("git-pin-log"),
             MenuCommand::LogCompareRevision => t!("menu-log-compare-revision"),
             MenuCommand::LogShowInLog => t!("menu-log-show-in-log"),
             MenuCommand::LogCopyMessage => t!("menu-log-copy-message"),
@@ -899,6 +898,7 @@ impl MenuCommand {
             MenuCommand::CommitStagingArea => t!("menu-commit-staging-area"),
             MenuCommand::CommitExpandAll => t!("menu-commit-expand-all"),
             MenuCommand::CommitCollapseAll => t!("menu-commit-collapse-all"),
+            MenuCommand::CommitDiffBase => t!("git-pin-title"),
             MenuCommand::GitShowOutput => t!("menu-git-show-output"),
             MenuCommand::CommitUndo => t!("menu-commit-undo"),
             MenuCommand::CommitCopyOid => t!("menu-log-copy-oid"),

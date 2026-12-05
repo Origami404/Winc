@@ -588,8 +588,6 @@ impl App {
                 }
                 self.settings_toggle(crate::layout::Setting::DiffInline);
             }
-            GitPinRevision => self.open_pin_dialog(),
-            GitClearPin => self.clear_pin(),
             GitShowChanges => self.git_show_changes(),
             GitShowAllChanges => self.open_combined(None),
             GitToggleCombinedDiff => self.toggle_combined_diff(),

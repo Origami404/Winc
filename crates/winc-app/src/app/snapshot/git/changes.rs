@@ -241,6 +241,21 @@ fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 通过提交侧栏里同一个入口设置和清除基准。
+fn set_diff_base(app: &mut App, reference: &str) {
+    use crate::app::MenuCommand;
+    app.show_commit();
+    app.open_context_menu(MenuTarget::CommitMore, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::CommitDiffBase);
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text(reference);
+    app.submit_form_dialog();
+}
+
 /// 固定旧提交后，已经提交的新增文件同时出现在基准列表和行号栏。点击列表或色条
 /// 都以同一份原文和未保存的缓冲区比较；暂存列表仍只包含当前的待提交改动。
 #[test]
@@ -255,14 +270,7 @@ fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
     git_in(&root, &["commit", "-qm", "second"]);
     std::fs::write(root.join("untracked.txt"), "left alone").unwrap();
 
-    assert!(app.run_action(Action::GitPinRevision));
-    app.overlays
-        .form_dialog
-        .as_mut()
-        .unwrap()
-        .name
-        .set_text("baseline");
-    app.submit_form_dialog();
+    set_diff_base(&mut app, "baseline");
     let pin = app.pinned_diff().unwrap();
     let file = pin
         .files
@@ -289,7 +297,6 @@ fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
     assert!(!app.git.changes.hunks(id).is_empty());
     app.show_commit();
     app.open_change_popup(0);
-    shoot_if_asked(&mut app, "git-pinned-diff");
     app.press_change(ChangeTarget::ShowDiff);
     let check = |app: &App| {
         let view = app.editor.active().unwrap().diff.as_ref().unwrap();
@@ -308,12 +315,12 @@ fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
     app.press_commit(CommitTarget::PinnedFile(file));
     check(&app);
 
-    app.pin_revision(root.clone(), "missing-test-ref".into());
+    set_diff_base(&mut app, "missing-test-ref");
     assert_eq!(app.pinned_diff().unwrap().reference, "baseline");
     git_in(&root, &["tag", "-f", "baseline", "HEAD"]);
     app.git_refresh();
     assert!(app.pinned_diff().unwrap().files.is_empty());
-    assert!(app.run_action(Action::GitClearPin));
+    set_diff_base(&mut app, "");
     app.open_path(&path);
     paint(&mut app);
     assert!(app.pinned_diff().is_none());
@@ -333,12 +340,7 @@ fn pinned_diff_opens_renamed_and_deleted_files_in_a_clean_worktree() {
     git_in(&root, &["rm", "-q", "src/new.rs"]);
     git_in(&root, &["commit", "-qm", "rename and delete"]);
     app.git_refresh();
-    assert!(app.run_action(Action::GitShowLog));
-    paint(&mut app);
-    let oid = app.log_view().unwrap().commits[1].oid.clone();
-    app.open_context_menu(MenuTarget::LogCommit(oid.clone()), (0.0, 0.0));
-    app.run_menu_command(crate::app::MenuCommand::LogPinRevision);
-    assert_eq!(app.pinned_diff().unwrap().oid, oid);
+    set_diff_base(&mut app, "HEAD~1");
     let pin = app.pinned_diff().unwrap();
     assert_eq!(pin.files.len(), 2);
     assert!(app.git.status.as_ref().unwrap().entries.is_empty());

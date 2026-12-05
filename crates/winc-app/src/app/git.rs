@@ -317,7 +317,8 @@ pub(crate) struct GitState {
     pub commit: commit::CommitState,
     /// 行号栏的改动标记和已展开的改动卡片。
     pub changes: changes::LineChanges,
-    pins: pinned::Pins,
+    pins: HashMap<PathBuf, pinned::Selection>,
+    pin_request: u64,
     /// 提交视图上下文一行中各控件宽度的过渡。
     pub context_row: commit::ContextRow,
     /// 日志标签的后台通道和点击区域。
@@ -423,7 +424,8 @@ impl Default for GitState {
             receiver,
             commit: Default::default(),
             changes: Default::default(),
-            pins: Default::default(),
+            pins: HashMap::new(),
+            pin_request: 0,
             context_row: Default::default(),
             log: Default::default(),
             panel: Default::default(),
@@ -866,7 +868,7 @@ impl App {
             self.git.tool.keep(tool);
         }
         self.git.changes.forget();
-        self.git.pins.view_request += 1;
+        self.git.pin_request += 1;
         self.git.blame.clear();
         // 旧仓库中进行的分支操作与提交属于旧仓库：此处不再显示「正在拉取…」，不阻止新仓库的操作，
         // 也不沿用「修改上一次提交」。操作完成时只显示提示（见 `poll_branch_ops`、`poll_commit`）。
@@ -999,7 +1001,7 @@ impl App {
         if read_authors {
             self.git.authors_for = Some(authors_key);
         }
-        let pin = self.git.pins.query(&root);
+        let pin = self.git.pins.get(&root).map(pinned::Selection::query);
         // 上次未找到 `git` 时本次在后台重新查找（用户可能刚安装）。
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let usable = |git: Git| git.reaches(&root).then_some(git);

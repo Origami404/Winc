@@ -258,8 +258,6 @@ impl Action {
             NextDiffFile => "Go to Next File in Diff",
             PreviousDiffFile => "Go to Previous File in Diff",
             ToggleDiffLayout => "Toggle Inline Diff",
-            GitPinRevision => "Git: Pin Diff Base…",
-            GitClearPin => "Git: Clear Pinned Diff Base",
             GitShowChanges => "Git: Open Changes",
             GitShowAllChanges => "Git: Show Uncommitted Changes",
             GitToggleCombinedDiff => "Git: Toggle Combined Diff View",

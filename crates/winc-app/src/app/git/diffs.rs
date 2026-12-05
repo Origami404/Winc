@@ -78,7 +78,7 @@ impl DiffTab {
 }
 
 /// 左侧内容的来源。固定基准记录改名前的路径，右侧始终使用工作树路径。
-pub(super) enum Comparison<'a> {
+enum Comparison<'a> {
     Changes(DiffKind, Option<&'a str>),
     Pinned { oid: &'a str, from: &'a Path },
 }
@@ -88,6 +88,25 @@ pub(super) enum Comparison<'a> {
 ///
 /// 右侧可编辑时记下的文件路径按 `links` 换成文档路径的写法（见 [`FolderLinks::document_path`]）。
 pub(super) fn prepare(
+    git: &Git,
+    root: &Path,
+    path: &Path,
+    snapshot: Option<Snapshot>,
+    oid: Option<&str>,
+    kind: DiffKind,
+    links: &FolderLinks,
+) -> Result<DiffView, String> {
+    prepare_comparison(
+        git,
+        root,
+        path,
+        snapshot,
+        Comparison::Changes(kind, oid),
+        links,
+    )
+}
+
+fn prepare_comparison(
     git: &Git,
     root: &Path,
     path: &Path,
@@ -243,8 +262,8 @@ pub(super) struct ConflictPreview {
 impl App {
     /// 文件列表和行号栏弹窗共用：读同一个基准，右侧优先使用打开文档的快照。
     pub(in crate::app) fn open_pinned_file(&mut self, path: &Path) {
-        self.git.pins.view_request += 1;
-        self.fetch_changes(path, Target::Pinned(self.git.pins.view_request));
+        self.git.pin_request += 1;
+        self.fetch_changes(path, Target::Pinned(self.git.pin_request));
     }
 
     /// 记录冲突文件单击发起的比较，双击时可以撤销这一次预览。
@@ -316,7 +335,18 @@ impl App {
             self.flash(t!("git-no-file-in-tab"));
             return;
         };
-        self.fetch_changes(&path, Target::Open);
+        // 卡片上的「显示差异」及其快捷键应打开卡片对应的比较。
+        if self
+            .git
+            .changes
+            .popup
+            .is_some_and(|popup| !self.git.changes.against_saved(popup.doc))
+            && self.pinned_diff().is_some()
+        {
+            self.open_pinned_file(&path);
+        } else {
+            self.fetch_changes(&path, Target::Open);
+        }
     }
 
     /// 在提交视图的预览标签中打开 `path` 的改动；依次查看多个文件时只占用一个标签。开着「合并
@@ -454,7 +484,7 @@ impl App {
                 (oid, _) => Comparison::Changes(kind, oid),
             };
             let view = match &tool {
-                Ok(git) => prepare(git, &root, &path, snapshot, comparison, &links),
+                Ok(git) => prepare_comparison(git, &root, &path, snapshot, comparison, &links),
                 Err(e) => Err(unusable(e)),
             };
             let _ = sender.send(Prepared {
@@ -486,10 +516,8 @@ impl App {
                 continue;
             }
             if let Target::Pinned(request) = prepared.target
-                && !prepared
-                    .oid
-                    .as_deref()
-                    .is_some_and(|oid| self.pin_request_current(request, &prepared.root, oid))
+                && (request != self.git.pin_request
+                    || self.git.root.as_ref() != Some(&prepared.root))
             {
                 continue;
             }

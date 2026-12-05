@@ -251,8 +251,6 @@ pub const ACTIONS: &[Action] = {
         ToggleReadOnlyAll,
         ShowCommit,
         GitShowChanges,
-        GitPinRevision,
-        GitClearPin,
         GitShowAllChanges,
         GitToggleCombinedDiff,
         ChangesShowDiff,

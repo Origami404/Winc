@@ -56,10 +56,8 @@ type DiskStamp = (Option<Stamp>, u64);
 /// 改动的基准是哪一份内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BaseKind {
-    /// 文件在 `HEAD` 中的内容。
-    Head,
-    /// 此仓库固定的版本。
-    Pinned,
+    /// 当前 Git 基准（默认 `HEAD`）。
+    Git,
     /// 磁盘上已保存的内容；值是读取时文档记下的磁盘状态，文档的磁盘状态改变后作废。
     Saved(DiskStamp),
 }
@@ -300,7 +298,7 @@ impl LineChanges {
     /// 返回文档 `doc` 已计算的改动所依据的基准内容；没有改动或基准已作废时返回 `None`。
     fn base_of(&self, doc: &Document) -> Option<Arc<str>> {
         match self.marks.get(&doc.id)?.base {
-            BaseKind::Head | BaseKind::Pinned => self.bases.get(doc.path.as_deref()?)?.clone(),
+            BaseKind::Git => self.bases.get(doc.path.as_deref()?)?.clone(),
             BaseKind::Saved(stamp) => {
                 let saved = self.saved.get(&doc.id).filter(|s| s.stamp == stamp)?;
                 saved.text.clone()
@@ -357,14 +355,7 @@ impl App {
                     }
                     return BaseState::Pending;
                 }
-                Some(Some(base)) => {
-                    let kind = if self.pinned_diff().is_some() {
-                        BaseKind::Pinned
-                    } else {
-                        BaseKind::Head
-                    };
-                    return BaseState::Ready(base.clone(), kind);
-                }
+                Some(Some(base)) => return BaseState::Ready(base.clone(), BaseKind::Git),
                 // 不在 `HEAD` 中（尚未提交、二进制、过大）：改按已保存的版本。
                 Some(None) => {}
             }
@@ -533,28 +524,25 @@ impl App {
         let Some(root) = self.git.root.clone() else {
             return;
         };
-        let pin = self.pinned_diff().map(|pin| {
-            let file = pin.file(&path);
-            (
-                pin.oid.clone(),
-                file.and_then(|f| f.from.clone()),
-                file.is_some_and(|f| f.change == winc_editor::git::Change::Added),
-            )
-        });
+        let pin = self.pinned_diff();
+        let revision = pin.map(|p| p.oid.clone());
+        let file = pin.and_then(|p| p.file(&path));
+        let from = file.and_then(|f| f.from.clone());
+        let added = file.is_some_and(|f| f.change == winc_editor::git::Change::Added);
         let sender = self.git.changes.results.0.clone();
         let epoch = self.git.changes.epoch;
         self.spawn_git(UserEvent::GitBase, move |tool| {
             let text = tool
                 .ok()
                 .and_then(|git| {
-                    let cancel = Cancel::default();
-                    match &pin {
-                        Some((oid, from, added)) => git
-                            .content_at(&root, oid, from.as_deref().unwrap_or(&path), &cancel)
-                            .ok()?
-                            .or_else(|| added.then(Vec::new)),
-                        None => git.head_content(&root, &path, &cancel).ok().flatten(),
-                    }
+                    git.content_at(
+                        &root,
+                        revision.as_deref().unwrap_or("HEAD"),
+                        from.as_deref().unwrap_or(&path),
+                        &Cancel::default(),
+                    )
+                    .ok()?
+                    .or_else(|| added.then(Vec::new))
                 })
                 .filter(|bytes| bytes.len() as u64 <= LARGE_FILE && !looks_binary(bytes))
                 .map(|bytes| Arc::from(decode_known(&bytes, encoding)));
@@ -842,18 +830,12 @@ impl App {
             ChangeTarget::Previous | ChangeTarget::Next => {}
             ChangeTarget::Revert => self.revert_change(popup.hunk),
             ChangeTarget::ShowDiff => {
-                self.git.changes.popup = None;
-                match self.git.changes.base_kind(popup.doc) {
-                    Some(BaseKind::Saved(_)) => self.compare_with_saved(),
-                    Some(BaseKind::Pinned) => {
-                        if let Some(path) =
-                            self.editor.document(popup.doc).and_then(|d| d.path.clone())
-                        {
-                            self.open_pinned_file(&path);
-                        }
-                    }
-                    _ => self.git_show_changes(),
+                if self.git.changes.against_saved(popup.doc) {
+                    self.compare_with_saved();
+                } else {
+                    self.git_show_changes();
                 }
+                self.git.changes.popup = None;
             }
             ChangeTarget::Close => self.git.changes.popup = None,
         }

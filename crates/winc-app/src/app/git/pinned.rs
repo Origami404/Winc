@@ -1,34 +1,18 @@
-//! 每个仓库在本窗口中固定的比较基准。与 Git 状态一起在后台解析引用、读取净改动；
-//! 文件列表只用于浏览，不参与暂存、回滚文件或提交。
+//! 当前窗口内各仓库的差异基准。文件列表随 Git 状态一起在后台刷新。
 use super::*;
 use winc_editor::git::CommitFile;
 
 #[derive(Default)]
-pub(super) struct Pins {
-    repositories: HashMap<PathBuf, Selection>,
-    pub(super) view_request: u64,
-}
-
-#[derive(Default)]
-struct Selection {
-    requested: Option<String>,
+pub(super) struct Selection {
+    requested: String,
     shown: Option<Pinned>,
-    folded: bool,
 }
 
-/// 当前仓库已经读完的一份比较；文件按工作树路径排序。
+/// 已解析的基准及其到工作树的净改动，文件按路径排序。
 pub(crate) struct Pinned {
     pub reference: String,
     pub oid: String,
     pub files: Vec<CommitFile>,
-}
-
-impl Selection {
-    fn reference(&self) -> Option<&str> {
-        self.requested
-            .as_deref()
-            .or_else(|| self.shown.as_ref().map(|p| p.reference.as_str()))
-    }
 }
 
 impl Pinned {
@@ -51,20 +35,20 @@ impl Pinned {
 
 pub(super) struct Query {
     reference: String,
-    previous_oid: Option<String>,
+    fallback: Option<String>,
 }
 
-impl Pins {
-    pub(super) fn query(&self, root: &Path) -> Option<Query> {
-        let selection = self.repositories.get(root)?;
-        let shown = selection.shown.as_ref();
-        let reference = selection.reference()?;
-        Some(Query {
-            reference: reference.to_owned(),
-            previous_oid: shown
-                .filter(|p| p.reference == reference)
+impl Selection {
+    pub(super) fn query(&self) -> Query {
+        Query {
+            reference: self.requested.clone(),
+            // 引用被删除后仍可用上次解析好的对象。
+            fallback: self
+                .shown
+                .as_ref()
+                .filter(|p| p.reference == self.requested)
                 .map(|p| p.oid.clone()),
-        })
+        }
     }
 }
 
@@ -75,63 +59,33 @@ pub(super) struct Loaded {
 
 impl Query {
     pub(super) fn read(self, git: &Git, root: &Path, cancel: &Cancel) -> Loaded {
-        let result = (|| {
-            // 分支、标签移动后跟随；引用消失时仍可用上次解析好的对象。
-            let oid = git
-                .resolve_revision(root, &self.reference, cancel)
-                .or_else(|err| self.previous_oid.ok_or(err))?;
-            let files = git.worktree_files(root, &oid, cancel)?;
-            Ok(Pinned {
-                reference: self.reference.clone(),
-                oid,
-                files,
-            })
-        })();
-        Loaded {
-            reference: self.reference,
-            result,
-        }
+        let reference = self.reference;
+        let result = git
+            .resolve_revision(root, &reference, cancel)
+            .or_else(|e| self.fallback.ok_or(e))
+            .and_then(|oid| {
+                Ok(Pinned {
+                    files: git.worktree_files(root, &oid, cancel)?,
+                    oid,
+                    reference: reference.clone(),
+                })
+            });
+        Loaded { reference, result }
     }
 }
 
 impl App {
     pub(crate) fn pinned_diff(&self) -> Option<&Pinned> {
-        self.git
-            .pins
-            .repositories
-            .get(self.git.root.as_ref()?)?
-            .shown
-            .as_ref()
+        self.git.pins.get(self.git.root.as_ref()?)?.shown.as_ref()
     }
 
-    pub(crate) fn pinned_folded(&self) -> bool {
-        self.git
-            .root
-            .as_ref()
-            .and_then(|root| self.git.pins.repositories.get(root))
-            .is_some_and(|s| s.folded)
-    }
-
-    pub(in crate::app) fn toggle_pinned_files(&mut self) {
-        if let Some(s) = self
-            .git
-            .root
-            .as_ref()
-            .and_then(|root| self.git.pins.repositories.get_mut(root))
-        {
-            s.folded = !s.folded;
-            self.request_redraw();
-        }
-    }
-
-    pub(in crate::app) fn open_pin_dialog(&mut self) {
+    pub(super) fn open_pin_dialog(&mut self) {
         let Some(root) = self.git.root.clone() else {
-            self.flash(t!("git-not-a-repository"));
             return;
         };
         let mut field = crate::field::TextField::default();
-        if let Some(pin) = self.pinned_diff() {
-            field.set_text(&pin.reference);
+        if let Some(pin) = self.git.pins.get(&root) {
+            field.set_text(&pin.requested);
             field.select_all();
         }
         self.show_form_dialog(
@@ -141,70 +95,52 @@ impl App {
         );
     }
 
-    pub(in crate::app) fn pin_revision(&mut self, root: PathBuf, reference: String) {
+    pub(super) fn pin_revision(&mut self, root: PathBuf, reference: String) {
         if self.git.root.as_ref() != Some(&root) {
             return;
         }
-        self.git
-            .pins
-            .repositories
-            .entry(root)
-            .or_default()
-            .requested = Some(reference);
-        self.git_refresh_status();
-    }
-
-    pub(in crate::app) fn clear_pin(&mut self) {
-        if let Some(root) = &self.git.root
-            && self.git.pins.repositories.remove(root).is_some()
-        {
-            self.git.pins.view_request += 1;
+        if reference.is_empty() {
+            self.git.pins.remove(&root);
+            self.git.pin_request += 1;
             self.git.changes.forget();
-            self.flash(t!("git-pin-cleared"));
             self.request_redraw();
+        } else {
+            self.git.pins.entry(root).or_default().requested = reference;
+            self.git_refresh_status();
         }
     }
 
     pub(super) fn accept_pin(&mut self, root: &Path, loaded: Loaded) {
-        let Some(selection) = self.git.pins.repositories.get_mut(root) else {
+        let Some(selection) = self.git.pins.get_mut(root) else {
             return;
         };
-        if selection.reference() != Some(&loaded.reference) {
+        if selection.requested != loaded.reference {
             return;
         }
-        let requested = selection.requested.take().is_some();
         match loaded.result {
             Ok(pin) => {
-                let previous = selection.shown.as_ref();
-                let moved = previous.is_none_or(|p| p.oid != pin.oid);
-                let changed = moved || previous.is_none_or(|p| p.files != pin.files);
-                if moved {
-                    self.git.pins.view_request += 1;
-                }
-                let notice = requested.then(|| t!("git-pin-base", commit = pin.label()));
-                selection.shown = Some(pin);
+                let changed = selection
+                    .shown
+                    .as_ref()
+                    .is_none_or(|prev| prev.oid != pin.oid || prev.files != pin.files);
                 if changed {
+                    self.git.pin_request += 1;
                     self.git.changes.forget();
                 }
-                if let Some(message) = notice {
-                    self.flash(message);
-                }
+                selection.shown = Some(pin);
             }
-            Err(error) if requested => self.notify(
-                NoticeKind::Error,
-                t!(
+            Err(error) => {
+                if let Some(prev) = &selection.shown {
+                    selection.requested.clone_from(&prev.reference);
+                } else {
+                    self.git.pins.remove(root);
+                }
+                self.flash(t!(
                     "git-compare-failed",
                     revision = loaded.reference,
                     error = error
-                ),
-            ),
-            Err(error) => self.flash(error),
+                ));
+            }
         }
-    }
-
-    pub(super) fn pin_request_current(&self, request: u64, root: &Path, oid: &str) -> bool {
-        self.git.pins.view_request == request
-            && self.git.root.as_deref() == Some(root)
-            && self.pinned_diff().is_some_and(|pin| pin.oid == oid)
     }
 }

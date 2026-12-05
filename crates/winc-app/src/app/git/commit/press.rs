@@ -33,7 +33,6 @@ impl App {
             return;
         }
         match target {
-            CommitTarget::PinnedGroup => self.toggle_pinned_files(),
             CommitTarget::PinnedFile(i) => {
                 if let Some(file) = self.pinned_diff().and_then(|p| p.files.get(i)) {
                     let path = file.path.clone();
