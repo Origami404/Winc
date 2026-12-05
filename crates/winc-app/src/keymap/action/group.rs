@@ -211,6 +211,8 @@ impl Action {
             | PreviousDiffFile
             | ToggleDiffLayout
             | GitShowChanges
+            | GitPinRevision
+            | GitClearPin
             | GitShowAllChanges
             | GitToggleCombinedDiff
             | ChangesShowDiff
@@ -311,6 +313,8 @@ impl Action {
     pub fn module(self) -> Option<Module> {
         match self {
             Action::GitShowChanges
+            | Action::GitPinRevision
+            | Action::GitClearPin
             | Action::GitShowAllChanges
             | Action::GitToggleCombinedDiff
             | Action::ChangesShowDiff

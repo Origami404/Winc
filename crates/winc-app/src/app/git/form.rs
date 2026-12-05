@@ -44,6 +44,8 @@ pub(crate) enum FormKind {
     Remote { editing: Option<String> },
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
     GoToRevision,
+    /// 为此仓库指定行号栏和文件列表的比较基准。
+    PinRevision(PathBuf),
     /// 把 Git 日志中的提交 `commit` 与输入的提交号、分支名或标签名比较。
     CompareRevision { commit: String },
     /// 按路径筛选 Git 日志：输入相对仓库根目录的路径或通配。
@@ -110,6 +112,11 @@ impl FormKind {
             FormKind::Question(prompt, origin) => Some(QuestionView::of(prompt, origin.as_deref())),
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Connect => Some(QuestionView::connect()),
+            FormKind::PinRevision(_) => Some(QuestionView {
+                title: t!("cmd-git-pin-revision").to_owned(),
+                confirm: t!("git-pin-button"),
+                ..QuestionView::go_to_revision()
+            }),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::LogPath => Some(QuestionView::log_path()),
@@ -472,17 +479,19 @@ impl App {
             }
             FormKind::Connect => self.connect_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
-            FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
+            FormKind::GoToRevision
+            | FormKind::PinRevision(_)
+            | FormKind::CompareRevision { .. } => {
                 let revision = dialog.name.text().trim();
                 // 提交号、分支名和标签名都不含空白，也不以 `-` 开头。
                 let problem = revision.starts_with('-') || revision.contains(char::is_whitespace);
                 FormPlan {
                     problem: problem.then(|| t!("git-go-to-invalid").to_owned()),
                     problem_in: None,
-                    confirm: if matches!(dialog.kind, FormKind::GoToRevision) {
-                        t!("git-go-to-button")
-                    } else {
-                        t!("git-compare-button")
+                    confirm: match dialog.kind {
+                        FormKind::GoToRevision => t!("git-go-to-button"),
+                        FormKind::PinRevision(_) => t!("git-pin-button"),
+                        _ => t!("git-compare-button"),
                     },
                     enabled: !revision.is_empty() && !problem,
                     base: String::new(),
@@ -697,6 +706,13 @@ impl App {
             self.submit_connect();
             return;
         }
+        if let FormKind::PinRevision(root) = &dialog.kind {
+            let root = root.clone();
+            let revision = dialog.name.text().trim().to_owned();
+            self.close_form_dialog();
+            self.pin_revision(root, revision);
+            return;
+        }
         if matches!(dialog.kind, FormKind::GoToRevision) {
             let revision = dialog.name.text().trim().to_owned();
             self.close_form_dialog();
@@ -754,6 +770,7 @@ impl App {
             }
             FormKind::Question(..)
             | FormKind::Connect
+            | FormKind::PinRevision(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
