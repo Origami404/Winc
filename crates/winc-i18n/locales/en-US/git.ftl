@@ -838,6 +838,9 @@ git-change-popup-modified = { $count ->
     [one] Modified { $count } line
    *[other] Modified { $count } lines
 }
+git-pin-cleared = Cleared pinned diff base
+git-pin-button = Pin
+git-pin-base = Pinned · { $commit }
 git-change-popup-not-in-head = New file, not in the last commit
 git-change-popup-saved = Saved version
 git-change-popup-not-saved = Not in the saved version

@@ -342,6 +342,9 @@ pub enum Action {
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
     GitShowChanges,
+    /// 选择或清除当前仓库的行号栏比较基准。
+    GitPinRevision,
+    GitClearPin,
     /// 打开「未提交的更改」标签：所有未提交的更改按文件依次排在一个标签里。
     GitShowAllChanges,
     /// 点击提交视图中的文件时是否在「未提交的更改」标签中查看（`git.combinedDiff`）。
@@ -787,6 +790,8 @@ impl Action {
             NextDiffFile => t!("cmd-next-diff-file"),
             PreviousDiffFile => t!("cmd-previous-diff-file"),
             ToggleDiffLayout => t!("cmd-toggle-diff-layout"),
+            GitPinRevision => t!("cmd-git-pin-revision"),
+            GitClearPin => t!("cmd-git-clear-pin"),
             GitShowChanges => t!("cmd-git-show-changes"),
             GitShowAllChanges => t!("cmd-git-show-all-changes"),
             GitToggleCombinedDiff => t!("cmd-git-toggle-combined-diff"),
@@ -1111,6 +1116,8 @@ impl Action {
             | PreviousDiffFile
             | ToggleDiffLayout
             | GitShowChanges
+            | GitPinRevision
+            | GitClearPin
             | GitShowAllChanges
             | GitToggleCombinedDiff
             | ChangesShowDiff
@@ -1335,6 +1342,8 @@ impl Action {
     pub fn module(self) -> Option<Module> {
         match self {
             Action::GitShowChanges
+            | Action::GitPinRevision
+            | Action::GitClearPin
             | Action::GitShowAllChanges
             | Action::GitToggleCombinedDiff
             | Action::ChangesShowDiff
