@@ -26,8 +26,7 @@ impl App {
             root,
             path,
             self.editor_snapshot(path).unwrap(),
-            None,
-            DiffKind::Whole,
+            Comparison::Changes(DiffKind::Whole, None),
             &self.editor.folder_links(),
         );
         assert!(view.as_ref().is_ok_and(|view| !view.is_identical()));

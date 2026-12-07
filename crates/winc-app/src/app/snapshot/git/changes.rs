@@ -241,9 +241,9 @@ fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 命令按仓库选择和清除基准；移动引用后重新读取，输入无效时保留原选择。
+/// 行号栏与色条打开的差异使用同一基准和未保存的缓冲区。
 #[test]
-fn pinned_diff_commands_follow_the_selected_ref() {
+fn pinned_diff_gutter_uses_the_editor_buffer() {
     let Some((mut app, root)) = git_app("pinned-diff", false) else {
         return;
     };
@@ -278,6 +278,20 @@ fn pinned_diff_commands_follow_the_selected_ref() {
             .iter()
             .any(|f| f.path == path)
     );
+
+    app.open_path(&path);
+    let id = app.editor.active().unwrap().id;
+    app.select(0, 0);
+    app.run(winc_editor::Command::Insert("unsaved\n".into()));
+    paint(&mut app);
+    assert_eq!(app.git.changes.base(&path), Some(""));
+    assert!(!app.git.changes.hunks(id).is_empty());
+    app.open_change_popup(0);
+    app.press_change(ChangeTarget::ShowDiff);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert!(view.old.missing && view.old.text.len_chars() == 0);
+    assert_eq!(view.new.text.to_string(), "unsaved\ncommitted\n");
+    assert!(view.repo_path.is_none());
 
     app.pin_revision(root.clone(), "missing-test-ref".into());
     assert_eq!(app.pinned_diff().unwrap().reference, "baseline");

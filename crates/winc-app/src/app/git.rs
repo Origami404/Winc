@@ -866,6 +866,7 @@ impl App {
             self.git.tool.keep(tool);
         }
         self.git.changes.forget();
+        self.git.pins.view_request += 1;
         self.git.blame.clear();
         // 旧仓库中进行的分支操作与提交属于旧仓库：此处不再显示「正在拉取…」，不阻止新仓库的操作，
         // 也不沿用「修改上一次提交」。操作完成时只显示提示（见 `poll_branch_ops`、`poll_commit`）。

@@ -6,6 +6,7 @@ use winc_editor::git::CommitFile;
 #[derive(Default)]
 pub(super) struct Pins {
     repositories: HashMap<PathBuf, Selection>,
+    pub(super) view_request: u64,
 }
 
 #[derive(Default)]
@@ -36,6 +37,14 @@ impl Pinned {
         } else {
             &self.reference
         }
+    }
+
+    pub(super) fn file(&self, path: &Path) -> Option<&CommitFile> {
+        let at = self
+            .files
+            .binary_search_by(|f| f.path.as_path().cmp(path))
+            .ok()?;
+        self.files.get(at)
     }
 }
 
@@ -128,6 +137,7 @@ impl App {
         if let Some(root) = &self.git.root
             && self.git.pins.repositories.remove(root).is_some()
         {
+            self.git.pins.view_request += 1;
             self.git.changes.forget();
             self.flash(t!("git-pin-cleared"));
             self.request_redraw();
@@ -147,6 +157,9 @@ impl App {
                 let previous = selection.shown.as_ref();
                 let moved = previous.is_none_or(|p| p.oid != pin.oid);
                 let changed = moved || previous.is_none_or(|p| p.files != pin.files);
+                if moved {
+                    self.git.pins.view_request += 1;
+                }
                 let notice = requested.then(|| t!("git-pin-base", commit = pin.label()));
                 selection.shown = Some(pin);
                 if changed {
@@ -166,5 +179,11 @@ impl App {
             ),
             Err(error) => self.flash(error),
         }
+    }
+
+    pub(super) fn pin_request_current(&self, request: u64, root: &Path, oid: &str) -> bool {
+        self.git.pins.view_request == request
+            && self.git.root.as_deref() == Some(root)
+            && self.pinned_diff().is_some_and(|pin| pin.oid == oid)
     }
 }
