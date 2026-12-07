@@ -241,9 +241,10 @@ fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 行号栏与色条打开的差异使用同一基准和未保存的缓冲区。
+/// 固定旧提交后，已经提交的新增文件同时出现在基准列表和行号栏。点击列表或色条
+/// 都以同一份原文和未保存的缓冲区比较；暂存列表仍只包含当前的待提交改动。
 #[test]
-fn pinned_diff_gutter_uses_the_editor_buffer() {
+fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
     let Some((mut app, root)) = git_app("pinned-diff", false) else {
         return;
     };
@@ -263,11 +264,11 @@ fn pinned_diff_gutter_uses_the_editor_buffer() {
         .set_text("baseline");
     app.submit_form_dialog();
     let pin = app.pinned_diff().unwrap();
-    assert!(
-        pin.files
-            .iter()
-            .any(|f| f.path == path && f.change == Change::Added)
-    );
+    let file = pin
+        .files
+        .iter()
+        .position(|f| f.path == path && f.change == Change::Added)
+        .unwrap();
     assert!(!pin.files.iter().any(|f| f.path.ends_with("untracked.txt")));
     assert!(
         !app.git
@@ -286,12 +287,26 @@ fn pinned_diff_gutter_uses_the_editor_buffer() {
     paint(&mut app);
     assert_eq!(app.git.changes.base(&path), Some(""));
     assert!(!app.git.changes.hunks(id).is_empty());
+    app.show_commit();
     app.open_change_popup(0);
+    shoot_if_asked(&mut app, "git-pinned-diff");
     app.press_change(ChangeTarget::ShowDiff);
-    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
-    assert!(view.old.missing && view.old.text.len_chars() == 0);
-    assert_eq!(view.new.text.to_string(), "unsaved\ncommitted\n");
-    assert!(view.repo_path.is_none());
+    let check = |app: &App| {
+        let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+        assert!(view.old.missing && view.old.text.len_chars() == 0);
+        assert_eq!(view.new.text.to_string(), "unsaved\ncommitted\n");
+        assert!(view.repo_path.is_none());
+    };
+    check(&app);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::PinnedFile(file))
+    );
+    app.press_commit(CommitTarget::PinnedFile(file));
+    check(&app);
 
     app.pin_revision(root.clone(), "missing-test-ref".into());
     assert_eq!(app.pinned_diff().unwrap().reference, "baseline");

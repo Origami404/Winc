@@ -30,6 +30,7 @@ use crate::view::workspace::sidebar::{
 use crate::view::*;
 
 mod others;
+mod pinned;
 use others::{draw_other_rows, draw_sections};
 mod actions;
 mod header;
@@ -120,6 +121,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
             draw_sections(app, frame, parts.list, 0.0);
             draw_other_rows(app, frame, parts.list, 0.0, &mut hits);
         }
+        (Some(_), _) if app.pinned_diff().is_some() => {}
         (Some(_), _) => draw_empty(app, frame, &parts, &mut hits),
         // 没有可用的 `git` 时原因里已经写明处理办法，刷新不能解决。
         (None, Some(problem)) if app.git.missing => draw_note(app, frame, &parts, problem, true),
@@ -131,6 +133,9 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
             draw_no_repository(app, frame, &parts, &mut hits)
         }
         (None, None) => draw_note(app, frame, &parts, t!("git-commit-view-loading"), false),
+    }
+    if !moving && app.git.status.is_some() {
+        pinned::draw(app, frame, parts.list, &mut hits);
     }
     app.git.commit.names.end_frame();
     // 列表的滚动条贴在列表右边，盖在固定的行上面；放得下时没有。
