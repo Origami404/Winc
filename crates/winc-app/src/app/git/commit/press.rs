@@ -9,6 +9,7 @@ impl App {
         let indexed = matches!(
             target,
             CommitTarget::Check(_)
+                | CommitTarget::PinnedFile(_)
                 | CommitTarget::File(_)
                 | CommitTarget::OpenFile(_)
                 | CommitTarget::RevertFile(_)
@@ -32,6 +33,13 @@ impl App {
             return;
         }
         match target {
+            CommitTarget::PinnedGroup => self.toggle_pinned_files(),
+            CommitTarget::PinnedFile(i) => {
+                if let Some(file) = self.pinned_diff().and_then(|p| p.files.get(i)) {
+                    let path = file.path.clone();
+                    self.open_pinned_file(&path);
+                }
+            }
             CommitTarget::History(target) => self.press_history(target),
             CommitTarget::Stashes
             | CommitTarget::StashDropAll

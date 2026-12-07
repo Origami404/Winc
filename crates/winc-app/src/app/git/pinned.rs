@@ -13,6 +13,7 @@ pub(super) struct Pins {
 struct Selection {
     requested: Option<String>,
     shown: Option<Pinned>,
+    folded: bool,
 }
 
 /// 当前仓库已经读完的一份比较；文件按工作树路径排序。
@@ -101,6 +102,26 @@ impl App {
             .get(self.git.root.as_ref()?)?
             .shown
             .as_ref()
+    }
+
+    pub(crate) fn pinned_folded(&self) -> bool {
+        self.git
+            .root
+            .as_ref()
+            .and_then(|root| self.git.pins.repositories.get(root))
+            .is_some_and(|s| s.folded)
+    }
+
+    pub(in crate::app) fn toggle_pinned_files(&mut self) {
+        if let Some(s) = self
+            .git
+            .root
+            .as_ref()
+            .and_then(|root| self.git.pins.repositories.get_mut(root))
+        {
+            s.folded = !s.folded;
+            self.request_redraw();
+        }
     }
 
     pub(in crate::app) fn open_pin_dialog(&mut self) {
