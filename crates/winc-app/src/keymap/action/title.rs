@@ -266,6 +266,8 @@ impl Action {
             NextDiffFile => t!("cmd-next-diff-file"),
             PreviousDiffFile => t!("cmd-previous-diff-file"),
             ToggleDiffLayout => t!("cmd-toggle-diff-layout"),
+            GitPinRevision => t!("cmd-git-pin-revision"),
+            GitClearPin => t!("cmd-git-clear-pin"),
             GitShowChanges => t!("cmd-git-show-changes"),
             GitShowAllChanges => t!("cmd-git-show-all-changes"),
             GitToggleCombinedDiff => t!("cmd-git-toggle-combined-diff"),

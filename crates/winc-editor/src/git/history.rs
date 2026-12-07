@@ -496,6 +496,35 @@ impl Git {
         Ok(files)
     }
 
+    /// 已跟踪文件相对指定提交的工作树改动，包括已提交、已暂存和未暂存的净变化。
+    ///
+    /// # Errors
+    ///
+    /// Git 无法读取版本或工作树、超时或已取消时返回原因。
+    pub fn worktree_files(
+        &self,
+        root: &Path,
+        oid: &str,
+        cancel: &Cancel,
+    ) -> Result<Vec<CommitFile>, String> {
+        let mut command = self.command(root);
+        command.args([
+            "diff",
+            "--raw",
+            "-z",
+            "-M",
+            "--no-ext-diff",
+            "--ignore-submodules=dirty",
+            "--end-of-options",
+            oid,
+            "--",
+        ]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let mut files = parse_diff_tree(&stdout, root);
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
     /// 文件 `path` 在版本 `rev`（提交号、分支名……；空字符串是暂存区）里的内容，套用检出时
     /// 的转换；该版本里没有该文件时为 `None`。
     ///
