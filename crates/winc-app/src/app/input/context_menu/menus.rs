@@ -372,6 +372,7 @@ pub fn log_commit_menu(
         Item(LogCheckout, enabled),
         Item(LogNewWorktree, enabled),
     ]);
+    menu.push(Item(LogPinRevision, true));
     if actions.in_log {
         menu.push(Item(LogCompareRevision, true));
     }

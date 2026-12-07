@@ -320,3 +320,47 @@ fn pinned_diff_list_and_gutter_share_the_editor_buffer() {
     assert_eq!(app.git.changes.base(&path), Some("committed\n"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// 纯改名的两侧文字相同，列表仍可打开；删除的文件保留其旧内容，右侧标明不存在。
+#[test]
+fn pinned_diff_opens_renamed_and_deleted_files_in_a_clean_worktree() {
+    let Some((mut app, root)) = git_app("pinned-diff-paths", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-qm", "before rename"]);
+    git_in(&root, &["mv", "src/main.rs", "src/renamed.rs"]);
+    git_in(&root, &["rm", "-q", "src/new.rs"]);
+    git_in(&root, &["commit", "-qm", "rename and delete"]);
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowLog));
+    paint(&mut app);
+    let oid = app.log_view().unwrap().commits[1].oid.clone();
+    app.open_context_menu(MenuTarget::LogCommit(oid.clone()), (0.0, 0.0));
+    app.run_menu_command(crate::app::MenuCommand::LogPinRevision);
+    assert_eq!(app.pinned_diff().unwrap().oid, oid);
+    let pin = app.pinned_diff().unwrap();
+    assert_eq!(pin.files.len(), 2);
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    let renamed = root.join("src/renamed.rs");
+    let old = root.join("src/main.rs");
+    let deleted = root.join("src/new.rs");
+    app.open_path(&renamed);
+    paint(&mut app);
+    assert_eq!(app.git.changes.base(&renamed), Some("fn main() {}\n"));
+    assert!(
+        app.git
+            .changes
+            .hunks(app.editor.active().unwrap().id)
+            .is_empty()
+    );
+    app.open_pinned_file(&renamed);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert!(view.is_identical());
+    assert_eq!(view.old.blame.as_ref().unwrap().path, old);
+    app.open_pinned_file(&deleted);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text.to_string(), "\n");
+    assert!(view.new.missing);
+    let _ = std::fs::remove_dir_all(root);
+}

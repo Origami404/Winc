@@ -297,6 +297,11 @@ impl App {
                     self.go_to_log_relative(command == MenuCommand::LogGoToParent);
                 }
             }
+            MenuCommand::LogPinRevision => {
+                if let Some(root) = self.git.root.clone() {
+                    self.pin_revision(root, oid);
+                }
+            }
             MenuCommand::LogCompareRevision => self.open_compare_revision(oid),
             MenuCommand::LogCopyPatch => {
                 let root = match in_log {
