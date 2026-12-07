@@ -674,6 +674,7 @@ git-change-popup-deleted = 删除 { $count } 行
 git-change-popup-modified = 修改 { $count } 行
 git-pin-cleared = 已清除固定的差异基准
 git-pin-button = 固定
+git-pin-log = 设为差异基准
 git-pin-base = 固定基准 · { $commit }
 git-pin-files = 自 { $revision } 以来的更改（{ $count }）
 git-change-popup-not-in-head = 新文件，上次提交中不存在
