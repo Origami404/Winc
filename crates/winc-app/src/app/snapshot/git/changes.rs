@@ -240,3 +240,54 @@ fn files_in_head_keep_git_marks_and_new_files_fall_back_to_the_saved_version() {
     assert!(app.git.changes.against_saved(id));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 命令按仓库选择和清除基准；移动引用后重新读取，输入无效时保留原选择。
+#[test]
+fn pinned_diff_commands_follow_the_selected_ref() {
+    let Some((mut app, root)) = git_app("pinned-diff", false) else {
+        return;
+    };
+    git_in(&root, &["tag", "baseline"]);
+    let path = root.join("src/new.rs");
+    std::fs::write(&path, "committed\n").unwrap();
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-qm", "second"]);
+    std::fs::write(root.join("untracked.txt"), "left alone").unwrap();
+
+    assert!(app.run_action(Action::GitPinRevision));
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("baseline");
+    app.submit_form_dialog();
+    let pin = app.pinned_diff().unwrap();
+    assert!(
+        pin.files
+            .iter()
+            .any(|f| f.path == path && f.change == Change::Added)
+    );
+    assert!(!pin.files.iter().any(|f| f.path.ends_with("untracked.txt")));
+    assert!(
+        !app.git
+            .status
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|f| f.path == path)
+    );
+
+    app.pin_revision(root.clone(), "missing-test-ref".into());
+    assert_eq!(app.pinned_diff().unwrap().reference, "baseline");
+    git_in(&root, &["tag", "-f", "baseline", "HEAD"]);
+    app.git_refresh();
+    assert!(app.pinned_diff().unwrap().files.is_empty());
+    assert!(app.run_action(Action::GitClearPin));
+    app.open_path(&path);
+    paint(&mut app);
+    assert!(app.pinned_diff().is_none());
+    assert_eq!(app.git.changes.base(&path), Some("committed\n"));
+    let _ = std::fs::remove_dir_all(root);
+}

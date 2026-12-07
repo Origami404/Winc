@@ -350,6 +350,9 @@ pub enum Action {
     /// 切换差异的单栏显示和并排显示。
     ToggleDiffLayout,
     GitShowChanges,
+    /// 选择或清除当前仓库的行号栏比较基准。
+    GitPinRevision,
+    GitClearPin,
     /// 打开「未提交的更改」标签：所有未提交的更改按文件依次排在一个标签里。
     GitShowAllChanges,
     /// 点击提交视图中的文件时是否在「未提交的更改」标签中查看（`git.combinedDiff`）。
