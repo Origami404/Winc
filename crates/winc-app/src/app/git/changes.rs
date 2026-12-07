@@ -1,7 +1,7 @@
 //! 编辑区行号栏中的改动标记：与基准逐行比较，新增、修改的行在行号右侧显示细色条，删除处显示
 //! 小三角；点击标记弹出卡片，提供原内容、回滚和显示差异。
 //!
-//! 基准是文件在 `HEAD` 中的内容；文件不在仓库或 `HEAD` 中、且开启了「标记未保存的修改」时，改为
+//! 仓库中的基准默认为 `HEAD`，也可固定为另一版本。没有 Git 基准且开启「标记未保存的修改」时，改为
 //! 磁盘上已保存的内容（[`BaseKind`]）。基准在首次使用时于后台读取，按文档编码解码。改动按文档版本号
 //! 缓存，文本变化时在后台重新计算；回滚、跳转和打开卡片需要准确的行号，标记不是最新时当场计算。
 //! 绘制由 `view/git/changes.rs` 完成。
@@ -58,6 +58,8 @@ type DiskStamp = (Option<Stamp>, u64);
 enum BaseKind {
     /// 文件在 `HEAD` 中的内容。
     Head,
+    /// 此仓库固定的版本。
+    Pinned,
     /// 磁盘上已保存的内容；值是读取时文档记下的磁盘状态，文档的磁盘状态改变后作废。
     Saved(DiskStamp),
 }
@@ -183,13 +185,13 @@ struct Fetched {
     path: PathBuf,
     /// 读取时的基准编号（[`LineChanges::epoch`]）；与当前编号不一致时丢弃。
     epoch: u64,
-    /// 文件在 `HEAD` 中的内容；不在 `HEAD` 中、为二进制、过大或读取失败时为 `None`，不显示标记。
+    /// 读取到的 Git 基准；无法作为比较文本时为 `None`。
     text: Option<Arc<str>>,
 }
 
 /// 行号栏改动标记的状态。
 pub(crate) struct LineChanges {
-    /// 各文件的基准；`None` 表示该文件不显示标记（不在 `HEAD` 中、二进制、过大）。
+    /// 各文件的 Git 基准，固定版本或当前的 `HEAD`。
     bases: HashMap<PathBuf, Option<Arc<str>>>,
     /// 正在后台读取基准的文件。
     pending: HashSet<PathBuf>,
@@ -298,7 +300,7 @@ impl LineChanges {
     /// 返回文档 `doc` 已计算的改动所依据的基准内容；没有改动或基准已作废时返回 `None`。
     fn base_of(&self, doc: &Document) -> Option<Arc<str>> {
         match self.marks.get(&doc.id)?.base {
-            BaseKind::Head => self.bases.get(doc.path.as_deref()?)?.clone(),
+            BaseKind::Head | BaseKind::Pinned => self.bases.get(doc.path.as_deref()?)?.clone(),
             BaseKind::Saved(stamp) => {
                 let saved = self.saved.get(&doc.id).filter(|s| s.stamp == stamp)?;
                 saved.text.clone()
@@ -328,7 +330,7 @@ impl App {
         self.config.mark_unsaved_changes == Some(true)
     }
 
-    /// 返回第 `index` 个文档此刻的基准：文件在仓库中且在 `HEAD` 中时为 `HEAD` 中的内容；否则在
+    /// 返回第 `index` 个文档此刻的基准：优先取仓库中固定的版本或 `HEAD`；否则在
     /// 开启「标记未保存的修改」、文档有未保存的修改时为磁盘上已保存的内容。基准尚未读取时在后台
     /// 读取，返回 [`BaseState::Pending`]。
     fn line_change_base(&mut self, index: usize) -> BaseState {
@@ -343,6 +345,11 @@ impl App {
         if let Some(root) = self.git.root.as_deref()
             && path.starts_with(root)
         {
+            if self.pinned_diff().is_some()
+                && self.repo_of(&path).is_none_or(|(owner, _)| owner != root)
+            {
+                return BaseState::None;
+            }
             match self.git.changes.bases.get(&path) {
                 None => {
                     if self.git.changes.pending.insert(path.clone()) {
@@ -350,7 +357,14 @@ impl App {
                     }
                     return BaseState::Pending;
                 }
-                Some(Some(base)) => return BaseState::Ready(base.clone(), BaseKind::Head),
+                Some(Some(base)) => {
+                    let kind = if self.pinned_diff().is_some() {
+                        BaseKind::Pinned
+                    } else {
+                        BaseKind::Head
+                    };
+                    return BaseState::Ready(base.clone(), kind);
+                }
                 // 不在 `HEAD` 中（尚未提交、二进制、过大）：改按已保存的版本。
                 Some(None) => {}
             }
@@ -519,13 +533,29 @@ impl App {
         let Some(root) = self.git.root.clone() else {
             return;
         };
+        let pin = self.pinned_diff().map(|pin| {
+            let file = pin.file(&path);
+            (
+                pin.oid.clone(),
+                file.and_then(|f| f.from.clone()),
+                file.is_some_and(|f| f.change == winc_editor::git::Change::Added),
+            )
+        });
         let sender = self.git.changes.results.0.clone();
         let epoch = self.git.changes.epoch;
         self.spawn_git(UserEvent::GitBase, move |tool| {
             let text = tool
                 .ok()
-                .and_then(|git| git.head_content(&root, &path, &Cancel::default()).ok())
-                .flatten()
+                .and_then(|git| {
+                    let cancel = Cancel::default();
+                    match &pin {
+                        Some((oid, from, added)) => git
+                            .content_at(&root, oid, from.as_deref().unwrap_or(&path), &cancel)
+                            .ok()?
+                            .or_else(|| added.then(Vec::new)),
+                        None => git.head_content(&root, &path, &cancel).ok().flatten(),
+                    }
+                })
                 .filter(|bytes| bytes.len() as u64 <= LARGE_FILE && !looks_binary(bytes))
                 .map(|bytes| Arc::from(decode_known(&bytes, encoding)));
             let _ = sender.send(Fetched { path, epoch, text });
@@ -815,6 +845,13 @@ impl App {
                 self.git.changes.popup = None;
                 match self.git.changes.base_kind(popup.doc) {
                     Some(BaseKind::Saved(_)) => self.compare_with_saved(),
+                    Some(BaseKind::Pinned) => {
+                        if let Some(path) =
+                            self.editor.document(popup.doc).and_then(|d| d.path.clone())
+                        {
+                            self.open_pinned_file(&path);
+                        }
+                    }
                     _ => self.git_show_changes(),
                 }
             }
@@ -823,7 +860,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 回滚当前文档的第 `hunk` 处改动，将这些行恢复为基准（`HEAD` 中或已保存的版本）中的内容。
+    /// 回滚当前文档的第 `hunk` 处改动，将这些行恢复为基准（固定版本、`HEAD` 或已保存的版本）中的内容。
     ///
     /// 回滚是一次普通的编辑，可以用 `⌘Z` 撤销。
     pub(super) fn revert_change(&mut self, hunk: usize) {
